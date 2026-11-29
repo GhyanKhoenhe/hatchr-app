@@ -1,7 +1,7 @@
 {
   "name": "hatchr-desktop",
   "productName": "Hatchr",
-  "version": "3.9.5",
+  "version": "3.9.6",
   "description": "Hatchr desktop app: breaking posts to pump.fun memecoins",
   "main": "main.js",
   "desktopName": "hatchr-desktop.desktop",

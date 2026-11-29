@@ -86,7 +86,9 @@ Axiom link holds a pool address; the coin in it is looked up.
 
 **Pictures on callouts (3.9.5)**, `callout-images.js` + `callout-client.js`: the callout window takes up to 5 pictures
 (file picker, paste, drop, or the picture library), and Trade → Auto callouts → Pictures holds a library of up to 30
-with the ones auto callouts use ticked (how many per callout, picked at random, in turns or always the same). Pictures
+with the ones auto callouts use ticked (how many per callout, picked at random, in turns or always the same). Since
+3.9.6 your own buys and the automatic buys each have their own set, picked with a small picture button under each
+text (`ownImages` and `images` in the settings), and saved as soon as they are ticked (`coAutoPictures`). Pictures
 are kept on this device only (IndexedDB, shared by the panel and the background; not in the backup), as JPG, PNG or
 WebP: anything else, or anything over 4 MB or 2048 px, is redrawn as WebP (a GIF keeps its first frame). Sending follows
 pump.fun's own page: `GET /callout/eligibility/{mint}` says how many pictures the coin takes (`preflight.maxImages`,

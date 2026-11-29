@@ -177,10 +177,16 @@ t("import: rubbish is refused, an imported patch survives cleaning", () => {
 });
 t("pictures on auto callouts: settings cleaned, and the pictures picked at random, in turns or always the same", () => {
   const d = F.cleanConfig({});
-  assert.deepStrictEqual(d.images, { on: false, ids: [], count: 1, pick: "random" });
-  const c = F.cleanConfig({ images: { on: true, ids: ["img_aaaaaa", "img_aaaaaa", "../x", 5, "img_bbbbbb"], count: "9", pick: "turns" } });
-  assert.deepStrictEqual(c.images, { on: true, ids: ["img_aaaaaa", "img_bbbbbb"], count: 5, pick: "turns" });
+  assert.deepStrictEqual(d.images, { ids: [], count: 1, pick: "random" });
+  assert.deepStrictEqual(d.ownImages, { ids: [], count: 1, pick: "random" });
+  const c = F.cleanConfig({ images: { ids: ["img_aaaaaa", "img_aaaaaa", "../x", 5, "img_bbbbbb"], count: "9", pick: "turns" }, ownImages: { ids: ["img_cccccc"], count: 2, pick: "same" } });
+  assert.deepStrictEqual(c.images, { ids: ["img_aaaaaa", "img_bbbbbb"], count: 5, pick: "turns" });
+  assert.deepStrictEqual(c.ownImages, { ids: ["img_cccccc"], count: 2, pick: "same" }, "your own buys have their own pictures");
   assert.deepStrictEqual(F.cleanConfig(c), c);
+  // 3.9.5 had one set for both, with its own switch: that set carries over to your own buys, and "off" stays off
+  const old = F.cleanConfig({ images: { on: true, ids: ["img_aaaaaa"], count: 1, pick: "random" } });
+  assert.deepStrictEqual(old.ownImages.ids, ["img_aaaaaa"]); assert.deepStrictEqual(old.images.ids, ["img_aaaaaa"]);
+  assert.deepStrictEqual(F.cleanConfig({ images: { on: false, ids: ["img_aaaaaa"] } }).ownImages.ids, []);
   assert.strictEqual(F.cleanConfig({ images: { count: 0, pick: "all" } }).images.count, 1);
   assert.strictEqual(F.cleanConfig({ images: { pick: "all" } }).images.pick, "random");
 

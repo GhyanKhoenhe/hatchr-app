@@ -795,14 +795,15 @@
     } catch { /* the callout goes out without the ticker in its text */ }
   }
 
-  // The pictures a coin's callout attaches (Trade → Auto callouts → Pictures): picked once per coin, so a callout that is
-  // tried again keeps the same ones. "turns" moves on to the next pictures with every coin.
+  // The pictures a coin's callout attaches: your own buys have their set (the picture button under their text), the
+  // automatic buys theirs. Picked once per coin, so a callout that is tried again keeps the same ones; "turns" moves on
+  // to the next pictures with every coin (each set takes its own turns).
   function pictureIds(item) {
-    const P = globalThis.HatchrCalloutImages, im = cfg.images;
-    if (!P || !im || !im.on || !im.ids.length) return [];
+    const P = globalThis.HatchrCalloutImages, im = item.own ? cfg.ownImages : cfg.images, turnKey = item.own ? "picTurnOwn" : "picTurn";
+    if (!P || !im || !im.ids.length) return [];
     if (!Array.isArray(item.picIds)) {
-      item.picIds = P.choose(im.ids, im.count, im.pick, st.picTurn || 0);
-      if (im.pick === "turns") st.picTurn = ((st.picTurn || 0) + 1) % 10000;
+      item.picIds = P.choose(im.ids, im.count, im.pick, st[turnKey] || 0);
+      if (im.pick === "turns") st[turnKey] = ((st[turnKey] || 0) + 1) % 10000;
     }
     return item.picIds;
   }
@@ -1037,7 +1038,7 @@
     if (chrome.alarms) chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === ALARM) tick().catch(() => {}); });
     chrome.runtime.onMessage.addListener((message, sender, respond) => {
       const type = message && message.type;
-      if (type !== "coAutoGet" && type !== "coAutoSave" && type !== "coAutoResume" && type !== "coAutoClearLog" && type !== "coAutoSkipWait") return false;
+      if (type !== "coAutoGet" && type !== "coAutoSave" && type !== "coAutoPictures" && type !== "coAutoResume" && type !== "coAutoClearLog" && type !== "coAutoSkipWait") return false;
       if (sender?.id !== chrome.runtime.id || sender?.url !== chrome.runtime.getURL("sidepanel.html")) { respond({ ok: false, error: "Not allowed from here" }); return false; }
       (async () => {
         for (let i = 0; i < 60 && !ready; i++) await wait(50);
@@ -1050,6 +1051,11 @@
           stateDirty = true; await save(true);
           // Switching "own buys" on starts from this moment: buys made before it are not called.
           if (next.ownBuys && !ownWasOn) { st.ownSince = now(); st.ownLast = {}; st.ownAt = 0; stateDirty = true; await checkWallets().catch(() => {}); await save(true); }
+        } else if (type === "coAutoPictures") {
+          // Only the pictures (saved as soon as they are ticked): nothing else in the settings changes, nothing restarts.
+          const next = F.cleanConfig({ ...cfg, images: message.images || cfg.images, ownImages: message.ownImages || cfg.ownImages });
+          cfg = next;
+          await chrome.storage.local.set({ [CONFIG_KEY]: next });
         } else if (type === "coAutoResume") {
           st.paused = ""; stateDirty = true;
           if (st.pending.length) { st.pending.forEach(p => { p.tries = 0; p.retryAt = 0; }); startTicker(); }

@@ -621,7 +621,7 @@ const t = async (name, fn) => { await fn(); count++; console.log("ok  " + name);
   const PICS = ["img_aaaaaa", "img_bbbbbb", "img_cccccc"];
 
   await t("pictures: the ticked pictures go with every callout, uploaded ahead, and the callout still goes without them", async () => {
-    const e = await boot({ config: own({ images: { on: true, ids: PICS, count: 2, pick: "same" } }), feed: true, pictures: library,
+    const e = await boot({ config: own({ ownImages: { ids: PICS, count: 2, pick: "same" } }), feed: true, pictures: library,
       calloutResults: [{ sent: true, url: "https://pump.fun/callouts/M/1", calledAt: 1, pictures: { attached: 2, dropped: 0, why: "" } }] });
     await sleep(80);
     e.w.feeds.at(-1).notify(101, addTx(e, "WALLET", MINT(1), { after: 5000 }));
@@ -635,9 +635,23 @@ const t = async (name, fn) => { await fn(); count++; console.log("ok  " + name);
     assert.ok(s.log.some(l => l.kind === "call" && /with 2 pictures/.test(l.text)), JSON.stringify(s.log.map(l => l.text)));
   });
 
+  await t("pictures: the automatic buys use their own set, your own buys theirs", async () => {
+    const e = await boot({ config: cfg({ images: { ids: ["img_aaa111"], count: 1, pick: "same" }, ownImages: { ids: ["img_bbb222"], count: 1, pick: "same" } }), pictures: library });
+    e.create(MINT(1)); await sleep(30); e.trades(MINT(1)); await e.settle();
+    assert.strictEqual(e.w.callouts.length, 1);
+    assert.deepStrictEqual(e.w.callouts[0].images.map(p => p.key), ["img_aaa111"]);
+    const saved = await e.ask({ type: "coAutoPictures", ownImages: { ids: ["img_ccc333"], count: 1 } });
+    assert.strictEqual(saved.ok, true);
+    assert.deepStrictEqual(Array.from(saved.data.config.ownImages.ids), ["img_ccc333"]);
+    assert.deepStrictEqual(Array.from(saved.data.config.images.ids), ["img_aaa111"], "the other set and every other setting stay as they were");
+    assert.strictEqual(saved.data.config.buyUsd, 1.5);
+    assert.deepStrictEqual(Array.from(e.w.storage.local.coAuto.ownImages.ids), ["img_ccc333"]);
+    assert.strictEqual((await e.ask({ type: "coAutoPictures", ownImages: {} }, { id: "abc", url: "https://evil.example/" })).ok, false, "only Hatchr's panel");
+  });
+
   await t("pictures: off, or nothing ticked, means a plain text callout", async () => {
-    for (const images of [{ on: false, ids: PICS, count: 2 }, { on: true, ids: [], count: 2 }]) {
-      const e = await boot({ config: own({ images }), feed: true, pictures: library });
+    for (const ownImages of [{ ids: [], count: 2 }, { on: false, ids: PICS, count: 2 }]) {
+      const e = await boot({ config: own({ ownImages, images: { ids: PICS, count: 2 } }), feed: true, pictures: library });
       await sleep(80);
       e.w.feeds.at(-1).notify(101, addTx(e, "WALLET", MINT(1), { after: 5000 }));
       await sleep(150);
@@ -648,7 +662,7 @@ const t = async (name, fn) => { await fn(); count++; console.log("ok  " + name);
   });
 
   await t("pictures: refused by pump.fun, the activity list says the callout went out without them", async () => {
-    const e = await boot({ config: own({ images: { on: true, ids: PICS, count: 1, pick: "random" } }), feed: true, pictures: library,
+    const e = await boot({ config: own({ ownImages: { ids: PICS, count: 1, pick: "random" } }), feed: true, pictures: library,
       calloutResults: [{ sent: true, url: "https://pump.fun/callouts/M/1", calledAt: 1, pictures: { attached: 0, dropped: 1, why: "pump.fun did not accept a picture" } }] });
     await sleep(80);
     e.w.feeds.at(-1).notify(101, addTx(e, "WALLET", MINT(1), { after: 5000 }));
@@ -660,7 +674,7 @@ const t = async (name, fn) => { await fn(); count++; console.log("ok  " + name);
   });
 
   await t("pictures: TEST mode says how many pictures it would attach, and uploads nothing", async () => {
-    const e = await boot({ config: own({ images: { on: true, ids: PICS, count: 3, pick: "turns" } }), feed: true, pictures: library, dryRun: true });
+    const e = await boot({ config: own({ ownImages: { ids: PICS, count: 3, pick: "turns" } }), feed: true, pictures: library, dryRun: true });
     await sleep(80);
     e.w.feeds.at(-1).notify(101, addTx(e, "WALLET", MINT(1), { after: 5000 }));
     await sleep(150);
