@@ -175,4 +175,42 @@ t("import: rubbish is refused, an imported patch survives cleaning", () => {
   assert.strictEqual(merged.cloneGuard, true);
   assert.deepStrictEqual(merged.holders, { min: null, max: null });
 });
-console.log(`\n${n} filter tests passed`);
+t("pictures on auto callouts: settings cleaned, and the pictures picked at random, in turns or always the same", () => {
+  const d = F.cleanConfig({});
+  assert.deepStrictEqual(d.images, { on: false, ids: [], count: 1, pick: "random" });
+  const c = F.cleanConfig({ images: { on: true, ids: ["img_aaaaaa", "img_aaaaaa", "../x", 5, "img_bbbbbb"], count: "9", pick: "turns" } });
+  assert.deepStrictEqual(c.images, { on: true, ids: ["img_aaaaaa", "img_bbbbbb"], count: 5, pick: "turns" });
+  assert.deepStrictEqual(F.cleanConfig(c), c);
+  assert.strictEqual(F.cleanConfig({ images: { count: 0, pick: "all" } }).images.count, 1);
+  assert.strictEqual(F.cleanConfig({ images: { pick: "all" } }).images.pick, "random");
+
+  require(path + "/callout-images.js");
+  const { choose } = globalThis.HatchrCalloutImages;
+  const ids = ["a", "b", "c", "d", "e", "f", "g"];
+  assert.deepStrictEqual(choose(ids, 2, "same"), ["a", "b"]);
+  assert.deepStrictEqual([0, 1, 2, 3].map(turn => choose(ids, 3, "turns", turn).join("")), ["abc", "def", "gab", "cde"]);
+  const r = choose(ids, 5, "random", 0, () => 0.5);
+  assert.strictEqual(r.length, 5); assert.strictEqual(new Set(r).size, 5);
+  assert.ok(r.every(x => ids.includes(x)));
+  assert.deepStrictEqual(choose(ids, 9, "same").length, 5, "never more than pump.fun's 5");
+  assert.deepStrictEqual(choose(["a"], 3, "random"), ["a"]);
+  assert.deepStrictEqual(choose([], 3, "random"), []);
+});
+
+(async () => {
+  const name = "picture library: kept on this device, read back as base64 for sending";
+  const P = globalThis.HatchrCalloutImages;
+  const a = await P.keep({ blob: new Blob([Buffer.from([1, 2, 3, 250])], { type: "image/png" }), type: "image/png", w: 10, h: 10, name: 'my "pic".png' });
+  const b = await P.keep({ blob: new Blob(["x"], { type: "image/webp" }), type: "image/webp", w: 1, h: 1, name: "one" }, { scratch: true });
+  assert.match(a.id, /^img_[0-9a-f]{18}$/);
+  assert.deepStrictEqual((await P.list()).map(p => p.id), [a.id], "a picture for one callout is not in the library");
+  const sent = await P.payload([a.id, "img_missing", b.id]);
+  assert.deepStrictEqual(sent.map(p => [p.key, p.type, p.b64]), [[a.id, "image/png", Buffer.from([1, 2, 3, 250]).toString("base64")], [b.id, "image/webp", "eA=="]]);
+  await P.promote(b.id);
+  assert.strictEqual((await P.list()).length, 2);
+  await P.remove(a.id);
+  assert.deepStrictEqual((await P.list()).map(p => p.id), [b.id]);
+  await assert.rejects(P.keep({ blob: new Blob(["GIF"]), type: "image/gif" }), /Not a picture pump.fun takes/);
+  n++; console.log("ok  " + name);
+  console.log(`\n${n} filter tests passed`);
+})().catch(e => { console.error("FAILED:", e); process.exit(1); });

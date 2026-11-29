@@ -63,7 +63,10 @@ async function boot(o = {}) {
     send: async () => { w.sent.push(w.clock); return "SIG" + w.sent.length; }, simulate: async () => { w.sims++; return { err: o.simErr || null }; }, confirm: async () => ({}), Tx: { deserialize: () => ({ sign() {} }) },
     texts: async () => ({ texts: ["AI TEXT $FROG"], by: "ai" }), useAi: () => true, saveHeld: async () => {}, lock: fn => fn(), solPrice: async () => ({ usd: 150 }),
     scanHeld: async () => w.scan || [], PublicKey: class { constructor(k) { this.k = String(k); } toBytes() { return new Uint8Array(32); } toBase58() { return this.k; } static findProgramAddressSync(seeds, program) { return [{ toBase58: () => "PDA" + w.lastMintForPda }, 255]; } }, notify: (...a) => w.notes.push(a), watching: s => !s || s.watching !== false, socket: () => ws, reconnect: async () => { w.reconnects++; }, isDesktop: false };
-  ctx.HatchrCallouts = { create: async input => { w.callouts.push({ ...input, at: w.clock }); return w.calloutResults.length > 1 ? w.calloutResults.shift() : w.calloutResults[0]; } };
+  w.prepared = [];
+  ctx.HatchrCallouts = { create: async input => { w.callouts.push({ ...input, at: w.clock }); return w.calloutResults.length > 1 ? w.calloutResults.shift() : w.calloutResults[0]; },
+    prepare: async list => { w.prepared.push(list.map(p => p.key)); } };
+  if (o.pictures) ctx.HatchrCalloutImages = o.pictures;
   for (const src of SRC) vm.runInContext(src, ctx);
   await sleep(120);
   const api = ctx.HatchrCalloutAuto;
@@ -609,6 +612,61 @@ const t = async (name, fn) => { await fn(); count++; console.log("ok  " + name);
     await sleep(150);
     assert.strictEqual(e.w.callouts.length, 1, "goes out at once on what the transaction itself showed");
     assert.ok(e.w.storage.local.heldCoins.some(c => c.mint === MINT(1) && c.amount === 5000));
+  });
+
+  // Pictures: a stand-in library whose pictures are just their ids; choose() is the real one (callout-images.js).
+  const realChoose = (() => { const c = vm.createContext({ crypto: require("crypto").webcrypto, btoa, Blob, Math, Array, Set, Map, Promise, Object, String, Error, Uint8Array, Number }); c.globalThis = c;
+    vm.runInContext(fs.readFileSync(dir + "/callout-images.js", "utf8"), c); return c.HatchrCalloutImages.choose; })();
+  const library = { choose: realChoose, payload: async ids => ids.map(id => ({ key: id, name: id + ".png", type: "image/png", b64: "AAAA" })) };
+  const PICS = ["img_aaaaaa", "img_bbbbbb", "img_cccccc"];
+
+  await t("pictures: the ticked pictures go with every callout, uploaded ahead, and the callout still goes without them", async () => {
+    const e = await boot({ config: own({ images: { on: true, ids: PICS, count: 2, pick: "same" } }), feed: true, pictures: library,
+      calloutResults: [{ sent: true, url: "https://pump.fun/callouts/M/1", calledAt: 1, pictures: { attached: 2, dropped: 0, why: "" } }] });
+    await sleep(80);
+    e.w.feeds.at(-1).notify(101, addTx(e, "WALLET", MINT(1), { after: 5000 }));
+    await sleep(150);
+    assert.strictEqual(e.w.callouts.length, 1);
+    const c = e.w.callouts[0];
+    assert.deepStrictEqual(c.images.map(p => p.key), PICS.slice(0, 2));
+    assert.strictEqual(c.imagesOptional, true, "an auto callout is never held back by its pictures");
+    assert.deepStrictEqual(e.w.prepared, [PICS.slice(0, 2)], "uploads started while the wallet was checked");
+    const s = await e.state();
+    assert.ok(s.log.some(l => l.kind === "call" && /with 2 pictures/.test(l.text)), JSON.stringify(s.log.map(l => l.text)));
+  });
+
+  await t("pictures: off, or nothing ticked, means a plain text callout", async () => {
+    for (const images of [{ on: false, ids: PICS, count: 2 }, { on: true, ids: [], count: 2 }]) {
+      const e = await boot({ config: own({ images }), feed: true, pictures: library });
+      await sleep(80);
+      e.w.feeds.at(-1).notify(101, addTx(e, "WALLET", MINT(1), { after: 5000 }));
+      await sleep(150);
+      assert.strictEqual(e.w.callouts.length, 1);
+      assert.deepStrictEqual(Array.from(e.w.callouts[0].images), []);
+      assert.strictEqual(e.w.prepared.length, 0);
+    }
+  });
+
+  await t("pictures: refused by pump.fun, the activity list says the callout went out without them", async () => {
+    const e = await boot({ config: own({ images: { on: true, ids: PICS, count: 1, pick: "random" } }), feed: true, pictures: library,
+      calloutResults: [{ sent: true, url: "https://pump.fun/callouts/M/1", calledAt: 1, pictures: { attached: 0, dropped: 1, why: "pump.fun did not accept a picture" } }] });
+    await sleep(80);
+    e.w.feeds.at(-1).notify(101, addTx(e, "WALLET", MINT(1), { after: 5000 }));
+    await sleep(150);
+    assert.strictEqual(e.w.callouts[0].images.length, 1);
+    assert.ok(PICS.includes(e.w.callouts[0].images[0].key));
+    const s = await e.state();
+    assert.ok(s.log.some(l => l.kind === "call" && /1 picture left out: pump\.fun did not accept a picture, so it went out without pictures/.test(l.text)), JSON.stringify(s.log.map(l => l.text)));
+  });
+
+  await t("pictures: TEST mode says how many pictures it would attach, and uploads nothing", async () => {
+    const e = await boot({ config: own({ images: { on: true, ids: PICS, count: 3, pick: "turns" } }), feed: true, pictures: library, dryRun: true });
+    await sleep(80);
+    e.w.feeds.at(-1).notify(101, addTx(e, "WALLET", MINT(1), { after: 5000 }));
+    await sleep(150);
+    assert.strictEqual(e.w.callouts.length, 0); assert.strictEqual(e.w.prepared.length, 0);
+    const s = await e.state();
+    assert.ok(s.log.some(l => l.kind === "test" && /with 3 pictures/.test(l.text)), JSON.stringify(s.log.map(l => l.text)));
   });
 
   console.log(`\n${count} engine tests passed`);

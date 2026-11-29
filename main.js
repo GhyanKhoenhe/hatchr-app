@@ -4,7 +4,7 @@
 // - the panel window shows sidepanel.html
 // - Axiom / X open in "site" windows with the extension's content scripts injected
 const { app, BrowserWindow, ipcMain, protocol, net, session, shell, Tray, Menu, Notification, nativeImage, screen, dialog } = require("electron");
-const { postCallout } = require("./desktop-callouts.js");
+const { postCallout, calloutEligibility, uploadCalloutImage } = require("./desktop-callouts.js");
 const path = require("node:path");
 const fs = require("node:fs");
 const { pathToFileURL } = require("node:url");
@@ -223,11 +223,23 @@ ipcMain.handle("session:set", appOnly((_e, items) => {
 ipcMain.handle("session:remove", appOnly((_e, keys) => {
   for (const key of [].concat(keys)) sessionStore.delete(key);
 }));
-ipcMain.handle("callout:post", (e, payload) => {
+const fromEngine = (e) => {
   if (!isApp(e) || e.sender !== engineWin?.webContents || e.senderFrame?.url !== `${ORIGIN}/background.html`) {
     throw new Error("Callouts can only be sent by the Hatchr engine");
   }
+};
+ipcMain.handle("callout:post", (e, payload) => {
+  fromEngine(e);
   return postCallout(session.defaultSession, payload);
+});
+// the pictures of a callout: how many the coin takes, and one upload per picture (same engine-only rule)
+ipcMain.handle("callout:eligibility", (e, mint) => {
+  fromEngine(e);
+  return calloutEligibility(session.defaultSession, mint);
+});
+ipcMain.handle("callout:image", (e, image) => {
+  fromEngine(e);
+  return uploadCalloutImage(session.defaultSession, image);
 });
 
 // ---------------- messages (chrome.runtime.sendMessage) ----------------

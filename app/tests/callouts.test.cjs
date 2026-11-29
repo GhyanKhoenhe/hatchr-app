@@ -17,7 +17,7 @@ function harness({ response = success, permission = true, storageFailure = false
   const records = [];
   const deploys = [{ id: INPUT.id, mint: MINT, ok: true, dryRun: false }];
   const context = vm.createContext({
-    crypto: webcrypto, TextEncoder, AbortController,
+    crypto: webcrypto, TextEncoder, AbortController, FormData, Blob, atob, btoa,
     setTimeout: timeout ? fn => setTimeout(fn, 1) : setTimeout, clearTimeout,
     fetch: async (url, options) => { requests.push({ url, options }); return response(url, options); },
     chrome: {
@@ -221,4 +221,165 @@ test('when Chrome cannot run in the pump.fun tab nothing is sent, and it can be 
   assert.equal(h.requests.length, 0);
   assert.deepEqual(h.removed, [7]);
   assert.equal(Object.keys(h.session).length, 0, 'no "maybe posted" marker is left behind');
+});
+
+// ---------- pictures ----------
+const MEDIA = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333'];
+const pic = (key, bytes = 'picture bytes ' + key) => ({ key, name: `${key}.png`, type: 'image/png', b64: Buffer.from(bytes).toString('base64') });
+// A pump.fun that serves maxImages (or not) and answers uploads in order with the given media ids (or "flagged").
+function pump({ maxImages = 5, uploads = MEDIA, create = () => success() } = {}) {
+  let n = 0;
+  return (url, options) => {
+    if (url.includes('/callout/eligibility/')) return new Response(JSON.stringify({ eligible: true, preflight: maxImages ? { maxImages } : {} }), { status: 200 });
+    if (url.endsWith('/callout/image')) {
+      const id = uploads[n++];
+      return id === 'flagged' ? new Response(JSON.stringify({ status: 'flagged', reason: 'image_unsupported' }), { status: 200 })
+        : new Response(JSON.stringify({ mediaId: id, status: 'clean', width: 10, height: 10 }), { status: 200 });
+    }
+    return create(url, options);
+  };
+}
+const creates = h => h.requests.filter(r => r.url.endsWith('/callout/create'));
+const imageUploads = h => h.requests.filter(r => r.url.endsWith('/callout/image'));
+
+test('pictures: uploaded one by one as an image part, then attached to the callout by their ids', async () => {
+  const h = harness({ response: pump() });
+  const result = await h.create({ ...INPUT, images: [pic('img_aa1111'), pic('img_bb2222')] });
+  assert.equal(result.sent, true);
+  assert.deepEqual({ ...result.pictures }, { attached: 2, dropped: 0, why: '' });
+  const ups = imageUploads(h);
+  assert.equal(ups.length, 2);
+  for (const u of ups) {
+    assert.equal(u.options.method, 'POST'); assert.equal(u.options.credentials, 'include');
+    assert.ok(u.options.body instanceof FormData);
+    const file = u.options.body.get('image');
+    assert.equal(file.type, 'image/png');
+    assert.equal('content-type' in u.options.headers, false, 'the browser writes the multipart boundary itself');
+  }
+  assert.equal(Buffer.from(await ups[0].options.body.get('image').arrayBuffer()).toString(), 'picture bytes img_aa1111');
+  const [c] = creates(h);
+  assert.deepEqual(JSON.parse(c.options.body), { coinMint: MINT, thesis: INPUT.text, chainId: 1399811149, version: 2, mediaIds: MEDIA.slice(0, 2) });
+  assert.equal(h.requests.filter(r => r.url === `https://frontend-api-v3.pump.fun/callout/eligibility/${MINT}`).length, 1);
+  assert.equal(h.created.length, 1, 'one background tab for the whole callout'); assert.deepEqual(h.removed, [7]);
+});
+
+test('pictures: never more than the coin takes', async () => {
+  const h = harness({ response: pump({ maxImages: 2 }) });
+  const result = await h.create({ ...INPUT, images: [pic('img_aa1111'), pic('img_bb2222'), pic('img_cc3333')] });
+  assert.equal(result.sent, true);
+  assert.equal(JSON.parse(creates(h)[0].options.body).mediaIds.length, 2);
+  assert.equal(result.pictures.attached, 2); assert.equal(result.pictures.dropped, 1); assert.match(result.pictures.why, /takes 2 pictures/);
+});
+
+test('pictures: a coin without picture lists gets the first picture as the image part of the callout', async () => {
+  const h = harness({ response: pump({ maxImages: 0 }) });
+  const result = await h.create({ ...INPUT, images: [pic('img_aa1111'), pic('img_bb2222')] });
+  assert.equal(result.sent, true);
+  const [c] = creates(h);
+  assert.ok(c.options.body instanceof FormData);
+  assert.equal(c.options.body.get('coinMint'), MINT); assert.equal(c.options.body.get('thesis'), INPUT.text);
+  assert.equal(c.options.body.get('version'), '2'); assert.equal(c.options.body.get('mediaIds'), null);
+  assert.equal(Buffer.from(await c.options.body.get('image').arrayBuffer()).toString(), 'picture bytes img_aa1111');
+  assert.deepEqual({ ...result.pictures }, { attached: 1, dropped: 1, why: 'pump.fun takes one picture on this coin' });
+});
+
+test('pictures in the callout window: a refused picture stops the callout, nothing is posted', async () => {
+  const h = harness({ response: pump({ uploads: [MEDIA[0], 'flagged'] }) });
+  const result = await h.create({ ...INPUT, images: [pic('img_aa1111'), pic('img_bb2222')] });
+  assert.equal(result.sent, false); assert.equal(result.reason, 'picture-refused');
+  assert.match(result.detail, /not a JPG, PNG or WebP/); assert.equal(result.picture, 'img_bb2222');
+  assert.equal(creates(h).length, 0);
+  assert.equal(Object.keys(h.session).length, 0, 'no "maybe posted" marker');
+  // without that picture it goes out, reusing the upload that was fine
+  const again = await h.create({ ...INPUT, images: [pic('img_aa1111')] });
+  assert.equal(again.sent, true);
+  assert.equal(imageUploads(h).length, 2, 'the clean picture was not uploaded twice');
+  assert.deepEqual(JSON.parse(creates(h)[0].options.body).mediaIds, [MEDIA[0]]);
+});
+
+test('pictures on auto callouts: when pump.fun will not take them the callout goes out without them', async () => {
+  let h = harness({ response: pump({ uploads: ['flagged', 'flagged'] }) });
+  let result = await h.create({ ...INPUT, images: [pic('img_aa1111'), pic('img_bb2222')], imagesOptional: true });
+  assert.equal(result.sent, true);
+  assert.deepEqual(JSON.parse(creates(h)[0].options.body), { coinMint: MINT, thesis: INPUT.text, chainId: 1399811149, version: 2 });
+  assert.equal(result.pictures.attached, 0); assert.equal(result.pictures.dropped, 2);
+
+  // IMAGES_DISABLED: "send the post again without the list" — one picture as the image part, then (refused too) the text alone
+  let tries = 0;
+  h = harness({ response: pump({ create: () => {
+    tries++;
+    if (tries === 1) return new Response(JSON.stringify({ code: 'IMAGES_DISABLED', message: 'Image lists are off' }), { status: 400 });
+    if (tries === 2) return new Response(JSON.stringify({ code: 'UNSUPPORTED_IMAGE', message: 'Image upload refused' }), { status: 400 });
+    return success();
+  } }) });
+  result = await h.create({ ...INPUT, images: [pic('img_aa1111')], imagesOptional: true });
+  assert.equal(result.sent, true);
+  const cs = creates(h);
+  assert.equal(cs.length, 3);
+  assert.ok(JSON.parse(cs[0].options.body).mediaIds);
+  assert.ok(cs[1].options.body instanceof FormData);
+  assert.equal(JSON.parse(cs[2].options.body).mediaIds, undefined);
+  assert.equal(result.pictures.attached, 0);
+});
+
+test('pictures: a lost answer is never sent again, with or without pictures', async () => {
+  const h = harness({ response: pump({ create: () => { throw new TypeError('Network error'); } }) });
+  const result = await h.create({ ...INPUT, images: [pic('img_aa1111')], imagesOptional: true });
+  assert.equal(result.reason, 'unknown');
+  assert.equal(creates(h).length, 1);
+  assert.equal((await h.create({ ...INPUT, images: [pic('img_aa1111')], imagesOptional: true })).reason, 'unknown');
+  assert.equal(creates(h).length, 1);
+});
+
+test('pictures: a callout refused for not holding enough yet keeps its uploads for the next try', async () => {
+  let tries = 0;
+  const h = harness({ response: pump({ create: () => ++tries === 1 ? new Response(JSON.stringify({ code: 'INSUFFICIENT_BALANCE' }), { status: 403 }) : success() }) });
+  const images = [pic('img_aa1111')];
+  assert.equal((await h.create({ ...INPUT, images, imagesOptional: true })).reason, 'cannot-call');
+  assert.equal((await h.create({ ...INPUT, images, imagesOptional: true })).sent, true);
+  assert.equal(imageUploads(h).length, 1);
+  // once attached, an upload is used up: the next callout uploads the picture again
+  await h.create({ ...INPUT, id: INPUT.id, text: 'Another text', images, imagesOptional: true, checkedNotPosted: true });
+  assert.equal(imageUploads(h).length, 2);
+});
+
+test('pictures: signed out on pump.fun stops before anything is posted', async () => {
+  const h = harness({ response: url => url.includes('/eligibility/') ? new Response('{}', { status: 401 }) : pump()(url) });
+  const result = await h.create({ ...INPUT, images: [pic('img_aa1111')] });
+  assert.equal(result.reason, 'not-signed-in');
+  assert.equal(creates(h).length, 0);
+});
+
+test('pictures: bad picture data is left out instead of being sent', async () => {
+  const h = harness({ response: pump() });
+  const result = await h.create({ ...INPUT, images: [{ key: 'img_aa1111', name: 'x.gif', type: 'image/gif', b64: 'R0lG' }, { key: '../x', type: 'image/png', b64: 'AAAA' }, { key: 'img_cc3333', type: 'image/png', b64: 'not base64!' }] });
+  assert.equal(result.sent, true);
+  assert.equal(imageUploads(h).length, 0);
+  assert.equal(result.pictures, undefined);
+});
+
+test('prepare uploads the pictures ahead, so the callout itself only posts', async () => {
+  const h = harness({ response: pump() });
+  const images = [pic('img_aa1111'), pic('img_bb2222')];
+  await h.context.HatchrCallouts.prepare(images);
+  assert.equal(imageUploads(h).length, 2);
+  const result = await h.create({ ...INPUT, images, imagesOptional: true });
+  assert.equal(result.sent, true);
+  assert.equal(imageUploads(h).length, 2);
+  assert.deepEqual(JSON.parse(creates(h)[0].options.body).mediaIds, MEDIA.slice(0, 2));
+});
+
+test('desktop: pictures go through the engine-only IPC calls, never as a renderer request', async () => {
+  const h = harness();
+  const calls = [];
+  h.context.chrome.hatchrCallouts = {
+    post: async payload => { calls.push(['post', JSON.parse(JSON.stringify(payload))]); return { status: 201, body: { callout: { calloutId: ID, coinMint: MINT } } }; },
+    eligibility: async mint => { calls.push(['eligibility', mint]); return { status: 200, body: { eligible: true, preflight: { maxImages: 5 } } }; },
+    image: async image => { calls.push(['image', image.type, image.name]); return { status: 200, body: { mediaId: MEDIA[calls.filter(c => c[0] === 'image').length - 1], status: 'clean' } }; }
+  };
+  const result = await h.create({ ...INPUT, images: [pic('img_aa1111'), pic('img_bb2222')] });
+  assert.equal(result.sent, true);
+  assert.equal(h.requests.length, 0);
+  assert.deepEqual(calls.filter(c => c[0] !== 'post').map(c => c[0]).sort(), ['eligibility', 'image', 'image']);
+  assert.deepEqual(calls.find(c => c[0] === 'post')[1], { coinMint: MINT, thesis: INPUT.text, chainId: 1399811149, version: 2, mediaIds: MEDIA.slice(0, 2) });
 });

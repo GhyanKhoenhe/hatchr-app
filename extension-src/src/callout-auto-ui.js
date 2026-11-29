@@ -142,6 +142,16 @@
         <div class="help">{ticker} becomes $TICKER, {name} the coin's name. Your followers read this, so keep it true.</div></div>
 
       </section>
+      <section class="tr-sec" data-if="ownBuys|enabled"><h4 class="tr-h">Pictures</h4>
+      <div class="fld check"><input type="checkbox" id="ca-picsOn" data-ci="on" ${draft.images.on ? "checked" : ""}/><div><label for="ca-picsOn">Add pictures to the callouts</label><div class="help">Upload pictures once and tick the ones to use: every callout of both switches gets some of them, like the pictures you can add on pump.fun.</div></div></div>
+      <div data-if="picsOn">
+        <div id="caPics"></div>
+        <div class="grid2">
+          <div class="fld"><label for="ca-picCount">Pictures per callout</label><select id="ca-picCount" data-ci="count">${[1, 2, 3, 4, 5].map(n => `<option value="${n}" ${draft.images.count === n ? "selected" : ""}>${n}</option>`).join("")}</select><div class="help">pump.fun takes up to 5 on one callout.</div></div>
+          <div class="fld"><label for="ca-picPick">Which ones</label><select id="ca-picPick" data-ci="pick"><option value="random" ${draft.images.pick === "random" ? "selected" : ""}>At random</option><option value="turns" ${draft.images.pick === "turns" ? "selected" : ""}>In turns</option><option value="same" ${draft.images.pick === "same" ? "selected" : ""}>Always the same</option></select><div class="help">From the ticked ones. In turns: the next ones each callout. Always the same: the first ticked.</div></div>
+        </div>
+      </div>
+      </section>
       <section class="tr-sec"><h4 class="tr-h">My callout texts</h4>
       <div class="fld"><textarea id="ca-texts" data-c="texts" rows="6" spellcheck="false" placeholder="One text per line">${esc(draft.texts.join("\n"))}</textarea>
         <div class="help">One text per line, as many as you like. {ticker} becomes $TICKER, {name} the coin's name. These are the ready texts in the callout window on the Callouts tab (three at a time, "New texts" shuffles), in place of Hatchr's built-in ones. Empty the box to get the built-in ones back.</div></div>
@@ -179,7 +189,7 @@
       </section>
       <div class="onboard-row"><button data-ca="save">Save</button><button class="ghost" data-ca="reset" data-if="enabled">Reset filters</button></div>
       <div id="caNote" class="help">${formNote}</div>
-      <p class="help">Everything on this page (both switches' settings, filters, your callout texts) and your hidden coins are part of Hatchr's backup: Settings → Account → Export.</p>
+      <p class="help">Everything on this page (both switches' settings, filters, your callout texts) and your hidden coins are part of Hatchr's backup: Settings → Account → Export. The pictures themselves stay on this computer only.</p>
       <details class="ca-details"${activityOpen() ? " open" : ""}><summary>Activity</summary><div id="caLog">${logHtml(40)}</div><button class="link" data-ca="clearLog">Clear</button></details>`;
   }
 
@@ -191,6 +201,7 @@
     box.querySelectorAll("[data-min]").forEach(el => { next.filters[el.dataset.min] = { ...next.filters[el.dataset.min], min: el.value }; });
     box.querySelectorAll("[data-max]").forEach(el => { next.filters[el.dataset.max] = { ...next.filters[el.dataset.max], max: el.value }; });
     box.querySelectorAll("[data-words]").forEach(el => { next.filters[el.dataset.words] = el.value; });
+    box.querySelectorAll("[data-ci]").forEach(el => { next.images[el.dataset.ci] = el.type === "checkbox" ? el.checked : el.value; });
     return F.cleanConfig(next);
   }
 
@@ -200,11 +211,59 @@
     box.innerHTML = formHtml();
     box.dataset.ready = "1";
     showWhen(box);
+    renderPics();
   }
+
+  // ---------- pictures (the library lives in callout-images.js, on this device) ----------
+  const P = globalThis.HatchrCalloutImages;
+  let picLib = null, picNote = "", picSure = "", picSureTimer = 0;
+  const picUrls = new Map();
+  const picUrl = p => { if (!picUrls.has(p.id)) picUrls.set(p.id, URL.createObjectURL(p.blob)); return picUrls.get(p.id); };
+  async function loadPics() {
+    if (!P) return;
+    try { picLib = await P.list(); } catch { picLib = []; }
+    for (const [id, url] of picUrls) if (!picLib.some(p => p.id === id)) { URL.revokeObjectURL(url); picUrls.delete(id); }
+    renderPics();
+  }
+  function renderPics() {
+    const box = $("#caPics");
+    if (!box) return;
+    if (!P) { box.innerHTML = '<p class="help">Pictures are not available here.</p>'; return; }
+    if (!picLib) { box.innerHTML = '<p class="help">…</p>'; loadPics(); return; }
+    const ticked = new Set(draft.images.ids);
+    const known = picLib.filter(p => ticked.has(p.id)).length;
+    box.innerHTML = `<div class="ca-pics-grid">${picLib.map(p => `<div class="ca-pic${ticked.has(p.id) ? " on" : ""}" data-capic="${esc(p.id)}" role="checkbox" tabindex="0" aria-checked="${ticked.has(p.id)}" title="${esc(p.name)}"><img alt=""/>${ticked.has(p.id) ? '<span class="ca-pic-on">✓</span>' : ""}<button class="ca-pic-x" data-capicdel="${esc(p.id)}" title="${picSure === p.id ? "Press again to delete" : "Delete this picture"}" aria-label="Delete this picture">${picSure === p.id ? "?" : "×"}</button></div>`).join("")}` +
+      `${picLib.length < P.MAX_LIBRARY ? '<button class="ca-pic-add" data-ca="picAdd" title="Upload pictures" aria-label="Upload pictures">+</button>' : ""}</div>` +
+      '<input type="file" id="caPicFile" accept="image/jpeg,image/png,image/webp,image/gif,image/*" multiple hidden />' +
+      `<div class="help">${picLib.length ? `${known} of ${picLib.length} ticked. Tap a picture to tick or untick it. ` : "No pictures yet: press + (or drop pictures here). "}JPG, PNG or WebP (a GIF becomes a still picture), up to ${P.MAX_LIBRARY}. If pump.fun will not take a picture, the callout still goes out, without it.</div>` +
+      (picNote ? `<div class="help ca-warn">${esc(picNote)}</div>` : "");
+    box.querySelectorAll("[data-capic]").forEach(cell => { const p = picLib.find(x => x.id === cell.dataset.capic); if (p) cell.querySelector("img").src = picUrl(p); });
+  }
+  function tickPic(id) {
+    const ids = draft.images.ids.includes(id) ? draft.images.ids.filter(x => x !== id) : [...draft.images.ids, id];
+    draft = F.cleanConfig({ ...draft, images: { ...draft.images, ids } });
+    dirty = true; picNote = "Press Save at the bottom to use this.";
+    renderPics();
+  }
+  async function addPics(files) {
+    const list = Array.from(files || []).filter(f => f && (f.type || "").startsWith("image/"));
+    if (!P || !list.length) return;
+    picNote = "Adding…"; renderPics();
+    const { added, failed } = await P.add(list);
+    if (added.length) { draft = F.cleanConfig({ ...draft, images: { ...draft.images, on: true, ids: [...draft.images.ids, ...added.map(p => p.id)] } }); dirty = true; }
+    picNote = [added.length ? `Added ${added.length} and ticked ${added.length === 1 ? "it" : "them"}. Press Save at the bottom to use ${added.length === 1 ? "it" : "them"}.` : "", ...failed].filter(Boolean).join(" ");
+    await loadPics();
+    const on = $("#ca-picsOn"); if (on && added.length) on.checked = true;
+  }
+  if (P) P.onChange(() => { loadPics(); });
+  document.addEventListener("dragover", e => { const box = e.target.closest && e.target.closest("#caPics"); if (box && [...(e.dataTransfer?.items || [])].some(i => i.kind === "file")) { e.preventDefault(); box.classList.add("ca-pics-drop"); } });
+  document.addEventListener("dragleave", e => { const box = e.target.closest && e.target.closest("#caPics"); if (box && e.target === box) box.classList.remove("ca-pics-drop"); });
+  document.addEventListener("drop", e => { const box = e.target.closest && e.target.closest("#caPics"); if (box && e.dataTransfer?.files?.length) { e.preventDefault(); box.classList.remove("ca-pics-drop"); addPics(e.dataTransfer.files); } });
+  document.addEventListener("keydown", e => { const cell = e.target.closest && e.target.closest("[data-capic]"); if (cell && (e.key === " " || e.key === "Enter") && e.target === cell) { e.preventDefault(); tickPic(cell.dataset.capic); } });
   // sections follow the two switches (at the top of the tab) and the text mode (sidepanel.js has the rule language)
   function showWhen(box = $("#coAutoBox")) {
     if (!box || !globalThis.HatchrWhen) return;
-    const vals = { enabled: !!draft.enabled, ownBuys: !!draft.ownBuys, textMode: (box.querySelector("#ca-textMode") || {}).value || draft.textMode, boost: (box.querySelector("#ca-boost") || {}).checked };
+    const vals = { enabled: !!draft.enabled, ownBuys: !!draft.ownBuys, textMode: (box.querySelector("#ca-textMode") || {}).value || draft.textMode, boost: (box.querySelector("#ca-boost") || {}).checked, picsOn: (box.querySelector("#ca-picsOn") || {}).checked };
     box.querySelectorAll("[data-if]").forEach(el => { el.hidden = !globalThis.HatchrWhen(el.dataset.if, vals); });
   }
   function refreshStatus() {
@@ -311,7 +370,7 @@
       savingAt = Date.now();
       const data = await send({ type: "coAutoSave", config: next });
       saved = F.cleanConfig(data.config); state = data.state; live = !!data.live;
-      draft = F.cleanConfig(saved); dirty = false; importNote = "";
+      draft = F.cleanConfig(saved); dirty = false; importNote = ""; picNote = "";
       if (!formNote) formNote = saved.enabled || saved.ownBuys ? (dryRun ? "Saved. Running in TEST: nothing is bought or posted." : "Saved. Running LIVE.") : "Saved. Automatic callouts are off.";
       // Nothing is capped any more, so a slip of the finger is pointed out instead.
       const heads = [];
@@ -326,8 +385,22 @@
   document.addEventListener("click", async e => {
     const eye = e.target.closest("[data-hide]");
     if (eye) { e.preventDefault(); e.stopPropagation(); return setHidden([eye.dataset.hide], !hiddenSet.has(eye.dataset.hide)); }
+    const del = e.target.closest("[data-capicdel]");
+    if (del) {
+      e.preventDefault(); e.stopPropagation();
+      const id = del.dataset.capicdel;
+      clearTimeout(picSureTimer);
+      if (picSure !== id) { picSure = id; picSureTimer = setTimeout(() => { picSure = ""; renderPics(); }, 3000); return renderPics(); }
+      picSure = "";
+      try { await P.remove(id); } catch (err) { picNote = String(err.message || err); }
+      if (draft.images.ids.includes(id)) { draft = F.cleanConfig({ ...draft, images: { ...draft.images, ids: draft.images.ids.filter(x => x !== id) } }); dirty = true; picNote = "Deleted. Press Save at the bottom to keep the change."; }
+      return loadPics();
+    }
+    const cell = e.target.closest("[data-capic]");
+    if (cell) return tickPic(cell.dataset.capic);
     const btn = e.target.closest("[data-ca]");
     if (!btn) return;
+    if (btn.dataset.ca === "picAdd") { $("#caPicFile")?.click(); return; }
     if (btn.dataset.ca === "hiddenToggle") { showHidden = !showHidden; return applyHidden(); }
     if (btn.dataset.ca === "unhideAll") { showHidden = false; return setHidden([...document.querySelectorAll("#held .dep.ca-hid [data-hide]")].map(b => b.dataset.hide), false); }
     const box = $("#coAutoBox"), act = btn.dataset.ca;
@@ -361,6 +434,7 @@
     }
   });
   document.addEventListener("change", e => {
+    if (e.target.id === "caPicFile") { const files = e.target.files; addPics(files).finally(() => { e.target.value = ""; }); return; }
     if (e.target.id === "caFile") {
       const file = e.target.files && e.target.files[0];
       if (!file) return;

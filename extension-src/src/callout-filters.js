@@ -154,8 +154,16 @@
       waitMaxMin: num(c.waitMaxMin) || null,
       keepTab: c.keepTab !== false,
       ownTemplate: typeof c.ownTemplate === "string" && c.ownTemplate.trim() ? c.ownTemplate.trim().slice(0, 2000) : DEFAULT_CONFIG.ownTemplate,
+      images: cleanImages(c.images),
       filters: cleanFilters(c.filters)
     };
+  }
+  // Pictures on auto callouts: which of the library's pictures (callout-images.js), how many per callout, and how they are picked.
+  function cleanImages(input) {
+    const i = input && typeof input === "object" ? input : {};
+    const ids = Array.isArray(i.ids) ? [...new Set(i.ids.filter(v => typeof v === "string" && /^img_[0-9a-f]{6,32}$/.test(v)))].slice(0, 30) : [];
+    const count = Math.round(Number(i.count));
+    return { on: i.on === true, ids, count: count >= 1 ? Math.min(5, count) : 1, pick: ["random", "turns", "same"].includes(i.pick) ? i.pick : "random" };
   }
 
   // ---------- names, clones, vamps ----------

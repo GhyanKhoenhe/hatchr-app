@@ -1261,8 +1261,13 @@ function updateHeld(id, patch) {
 // Sends a callout straight from Hatchr. The request itself lives in callout-client.js (loaded next to this file, shared
 // with the desktop app): it posts with the login the browser already has, never reads or stores that login, and never
 // repeats a post whose answer was lost. Here it only gets the function that marks the coin as called.
-function createCallout(msg) {
-  return globalThis.HatchrCallouts.create(msg, (id, patch) => (String(id).startsWith("held:") ? updateHeld(id, patch) : updateDeploy(id, patch)));
+// Pictures come as ids from the picture library (callout-images.js, kept on this device); their bytes are read here.
+async function createCallout(msg) {
+  const ids = Array.isArray(msg.images) ? msg.images.filter((v) => typeof v === "string").slice(0, 5) : [];
+  const images = ids.length && globalThis.HatchrCalloutImages ? await globalThis.HatchrCalloutImages.payload(ids) : [];
+  if (images.length < ids.length) throw new Error("A picture could not be read any more. Remove it and add it again.");
+  return globalThis.HatchrCallouts.create({ id: msg.id, mint: msg.mint, text: msg.text, checkedNotPosted: msg.checkedNotPosted === true, images },
+    (id, patch) => (String(id).startsWith("held:") ? updateHeld(id, patch) : updateDeploy(id, patch)));
 }
 
 // ---------- messages ----------

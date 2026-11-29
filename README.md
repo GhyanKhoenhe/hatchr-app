@@ -84,6 +84,19 @@ Axiom link holds a pool address; the coin in it is looked up.
 
 **Copy trade: Duplicate (3.9.4)**: every wallet card can be duplicated for another address with the same settings.
 
+**Pictures on callouts (3.9.5)**, `callout-images.js` + `callout-client.js`: the callout window takes up to 5 pictures
+(file picker, paste, drop, or the picture library), and Trade → Auto callouts → Pictures holds a library of up to 30
+with the ones auto callouts use ticked (how many per callout, picked at random, in turns or always the same). Pictures
+are kept on this device only (IndexedDB, shared by the panel and the background; not in the backup), as JPG, PNG or
+WebP: anything else, or anything over 4 MB or 2048 px, is redrawn as WebP (a GIF keeps its first frame). Sending follows
+pump.fun's own page: `GET /callout/eligibility/{mint}` says how many pictures the coin takes (`preflight.maxImages`,
+2 to 5; 5 on the coins checked), each picture goes to `POST /callout/image` (multipart, one per request, checked at once:
+clean or flagged), and the callout carries their ids (`mediaIds`, JSON). A coin without picture lists gets the first
+picture as the callout's own image part. Auto callouts upload while the wallet is checked, keep an unattached upload
+for a retry, and post without the pictures when pump.fun will not take them; the callout window posts nothing then and
+says which picture was refused. Desktop app: the same steps through engine-only IPC calls (`callout:eligibility`,
+`callout:image`) in `desktop-callouts.js`.
+
 **Coins priced in another pump coin (3.9.2)**, `src/lib/hops.js`: pump.fun lets a coin be paired with another pump coin
 ($Daddy priced in $Huang, $Huang in SOL). PumpPortal and Jupiter cannot trade those with SOL; pump.fun's own
 `multi_hop_swap` can, SOL → Huang → Daddy in one transaction. Built with pump.fun's official SDK

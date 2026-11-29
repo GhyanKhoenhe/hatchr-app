@@ -795,6 +795,29 @@
     } catch { /* the callout goes out without the ticker in its text */ }
   }
 
+  // The pictures a coin's callout attaches (Trade → Auto callouts → Pictures): picked once per coin, so a callout that is
+  // tried again keeps the same ones. "turns" moves on to the next pictures with every coin.
+  function pictureIds(item) {
+    const P = globalThis.HatchrCalloutImages, im = cfg.images;
+    if (!P || !im || !im.on || !im.ids.length) return [];
+    if (!Array.isArray(item.picIds)) {
+      item.picIds = P.choose(im.ids, im.count, im.pick, st.picTurn || 0);
+      if (im.pick === "turns") st.picTurn = ((st.picTurn || 0) + 1) % 10000;
+    }
+    return item.picIds;
+  }
+  async function picturesFor(item) {
+    const ids = pictureIds(item);
+    if (!ids.length) return [];
+    try { return await globalThis.HatchrCalloutImages.payload(ids); } catch { return []; }
+  }
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  function pictureWords(p) {
+    if (!p) return { with: "", note: "" };
+    return { with: p.attached ? ` with ${plural(p.attached, "picture")}` : "",
+      note: p.dropped ? ` ${plural(p.dropped, "picture")} left out${p.why ? `: ${p.why}` : ""}${p.attached ? "" : ", so it went out without pictures"}.` : "" };
+  }
+
   let calling = false; // one callout at a time; separate from `busy`, so a buy in progress never holds a callout back
   async function callOut(item) {
     if (calling) return;
@@ -806,6 +829,11 @@
       // Only a coin the wallet holds right now is called.
       let held;
       if (waiting(item)) return; // its moment has not come (settings changed meanwhile)
+      // The pictures start uploading to pump.fun now, while the wallet is checked, so the callout does not wait for them.
+      const pictures = settings.dryRun ? Promise.resolve([]) : picturesFor(item).then(list => {
+        if (list.length && globalThis.HatchrCallouts.prepare) globalThis.HatchrCallouts.prepare(list).catch(() => {});
+        return list;
+      });
       if (item.own && item.seen > 0 && now() - item.boughtAt < 15000) held = { ui: item.seen }; // the buy itself was just seen with the coins arriving: no waiting for the RPC's slower wallet list
       else {
         held = await C.tokenBalance(settings.rpcUrl, item.wallet, item.mint).catch(() => ({ ui: 0 }));
@@ -822,12 +850,16 @@
       if (item.own && !item.announced) { item.announced = true; log("info", `You bought ${label} (seen by the ${item.via || "wallet check"}, ${Math.max(0, Math.round((now() - item.boughtAt) / 100) / 10)}s ago). Sending its callout.`, tag); }
       if (settings.dryRun) {
         done(item);
-        return log("test", `TEST: ${item.own ? "you bought" : "holding"} ${label}. Would call it out: "${(await makeText(item, settings)).slice(0, 120)}"`, tag);
+        const n = pictureIds(item).length;
+        return log("test", `TEST: ${item.own ? "you bought" : "holding"} ${label}. Would call it out${n ? ` with ${plural(n, "picture")}` : ""}: "${(await makeText(item, settings)).slice(0, 120)}"`, tag);
       }
       await ensureHeld(item);
       const text = await makeText(item, settings);
+      const images = await pictures;
       const postAt = Date.now();
-      const result = await globalThis.HatchrCallouts.create({ id: `held:${item.mint}`, mint: item.mint, text }, (id, patch) => C.saveHeld(id, patch));
+      // imagesOptional: when pump.fun will not take the pictures, the callout still goes out, without them.
+      const result = await globalThis.HatchrCallouts.create({ id: `held:${item.mint}`, mint: item.mint, text, images, imagesOptional: true }, (id, patch) => C.saveHeld(id, patch));
+      const pics = pictureWords(result.pictures);
       const postMs = Date.now() - postAt, secs = ms => `${Math.max(0, Math.round(ms / 100) / 10)} s`;
       const gap = cfg.minIntervalMin * 60000;
       if (result.sent) {
@@ -837,7 +869,7 @@
         if (!item.own) st.nextSlotAt = now() + gap; // your own buys do not push the automatic buys back
         // Where the time went, so a slow callout can be traced: Hatchr's part, pump.fun's answer, and any refusals before it.
         const timing = item.own ? ` — ${secs(now() - item.boughtAt)} after Hatchr saw the buy (pump.fun took ${secs(postMs)} to answer${item.tries ? `, after refusing ${item.tries} time${item.tries === 1 ? "" : "s"} because it did not see your coins yet` : ""})` : "";
-        log("call", `Called out ${label}: "${text.slice(0, 120)}"${timing}`, { ...tag, url: result.url });
+        log("call", `Called out ${label}${pics.with}: "${text.slice(0, 120)}"${timing}${pics.note ? `.${pics.note}` : ""}`, { ...tag, url: result.url });
         if (settings.notifyDeploys) C.notify(`Callout sent for ${label}`, text, `coauto-${item.mint}`);
         return;
       }

@@ -107,7 +107,11 @@ function buildChrome({ engine = false } = {}) {
       },
       onChanged,
     },
-    hatchrCallouts: { post: (payload) => ipcRenderer.invoke("callout:post", payload) },
+    hatchrCallouts: {
+      post: (payload) => ipcRenderer.invoke("callout:post", payload),
+      eligibility: (mint) => ipcRenderer.invoke("callout:eligibility", mint),
+      image: (image) => ipcRenderer.invoke("callout:image", image),
+    },
     alarms: alarmApi,
     tabs: {
       query: (q) => ipcRenderer.invoke("tabs:query", q),

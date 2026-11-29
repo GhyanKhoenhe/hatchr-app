@@ -17,8 +17,20 @@ fs.writeFileSync(path.join(profile, 'storage.json'), JSON.stringify({
   heldCoins: [{ id: `held:${mint}`, mint, ok: true, dryRun: false, ticker: 'TEST', name: 'Test Coin', amount: 1000 }],
   heldInfo: { at: Date.now(), error: '', wallets: 1 }
 }));
+// pump.fun's callout API as a stand-in (pictures: eligibility, uploads, the callout); everything else answers 503
+const pump = { requests: [] };
 app.whenReady().then(() => {
-  session.defaultSession.protocol.handle('https', async () => new Response('{}', { status: 503, headers: { 'content-type': 'application/json' } }));
+  session.defaultSession.protocol.handle('https', async request => {
+    const url = request.url, json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (url.startsWith('https://frontend-api-v3.pump.fun/callout/')) {
+      const body = Buffer.from(await request.arrayBuffer());
+      pump.requests.push({ url, method: request.method, type: request.headers.get('content-type') || '', body });
+      if (url.includes('/callout/eligibility/')) return json(200, { eligible: true, preflight: { maxImages: 5 } });
+      if (url.endsWith('/callout/image')) return json(200, { mediaId: `0000000${pump.requests.length}-1111-4111-8111-111111111111`, status: 'clean', width: 8, height: 8 });
+      if (url.endsWith('/callout/create')) return json(201, { callout: { calloutId: 'desktop-pictures', coinMint: mint } });
+    }
+    return json(503, {});
+  });
 });
 require('../main.js');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -102,6 +114,32 @@ app.whenReady().then(async () => {
     assert.equal(backup.data.data.calloutAuto.buyUsd, 2);
     assert.deepEqual(backup.data.data.calloutAuto.texts, ['{ticker} from the desktop app']);
     console.log('PASS: saved callout texts reach the callout window, and the backup holds the callout settings');
+
+    // 3.9.5: pictures. The panel keeps them (IndexedDB on app://hatchr), the engine reads the same ones and sends them
+    // through its engine-only IPC calls: eligibility, one upload per picture, then the callout with their ids.
+    const picId = await run(`(async () => {
+      const c = new OffscreenCanvas(8, 8); const g = c.getContext('2d'); g.fillStyle = '#e33'; g.fillRect(0, 0, 8, 8);
+      const blob = await c.convertToBlob({ type: 'image/png' });
+      return (await HatchrCalloutImages.keep({ blob, type: 'image/png', w: 8, h: 8, name: 'desk.png' })).id;
+    })()`);
+    assert.match(picId, /^img_/);
+    assert.equal(await inEngine(`HatchrCalloutImages.payload(['${picId}']).then(p => p.length === 1 && p[0].type === 'image/png' && p[0].b64.length > 10)`), true, 'the engine reads the panel\'s pictures');
+    assert.equal(await inEngine('typeof chrome.hatchrCallouts.eligibility === "function" && typeof chrome.hatchrCallouts.image === "function"'), true);
+    assert.equal(await run('typeof chrome.hatchrCallouts'), 'object');
+    await assert.rejects(run('chrome.hatchrCallouts.image({ name: "x.png", type: "image/png", b64: "AAAA" })'), /Hatchr engine/, 'the panel itself cannot upload');
+    const posted = await send({ type: 'calloutCreate', id: `held:${mint}`, mint, text: 'Desktop pictures test', images: [picId] });
+    assert.equal(posted.ok, true, JSON.stringify(posted));
+    assert.equal(posted.data.sent, true, JSON.stringify(posted.data));
+    assert.equal(posted.data.pictures.attached, 1);
+    const kinds = pump.requests.map(r => `${r.method} ${r.url.replace('https://frontend-api-v3.pump.fun', '').replace(mint, 'MINT')}`).sort();
+    assert.deepEqual(kinds, ['GET /callout/eligibility/MINT', 'POST /callout/create', 'POST /callout/image']);
+    const up = pump.requests.find(r => r.url.endsWith('/image'));
+    assert.match(up.type, /^multipart\/form-data; boundary=/);
+    assert.match(up.body.toString('latin1'), /name="image"; filename="desk\.png"\r\nContent-Type: image\/png\r\n\r\n\x89PNG/);
+    const created = JSON.parse(pump.requests.find(r => r.url.endsWith('/create')).body.toString());
+    assert.equal(created.mediaIds.length, 1); assert.match(created.mediaIds[0], /^0000000\d-1111-4111-8111-111111111111$/);
+    assert.equal(created.thesis, 'Desktop pictures test');
+    console.log('PASS: pictures are kept by the panel, read by the engine and sent through the engine-only IPC (eligibility, upload, callout)');
 
     clearTimeout(deadline);
     app.quit();
