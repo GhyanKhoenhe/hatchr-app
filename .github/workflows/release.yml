@@ -3,14 +3,14 @@
 # Runs on every push to main that changes the app, on a v* tag, or by hand from the Actions tab.
 # Pushing the same version again replaces that release's files; bump "version" for a new release.
 # File names have no version in them, so these links always point at the newest build:
-#   https://github.com/hatchrdev/hatchr-app/releases/latest/download/Hatchr-Setup.exe
-#   https://github.com/hatchrdev/hatchr-app/releases/latest/download/Hatchr-mac-arm64.zip   (Apple Silicon)
-#   https://github.com/hatchrdev/hatchr-app/releases/latest/download/Hatchr-mac-x64.zip     (Intel)
+#   https://github.com/GhyanKhoenhe/hatchr-app/releases/latest/download/Hatchr-Setup.exe
+#   https://github.com/GhyanKhoenhe/hatchr-app/releases/latest/download/Hatchr-mac-arm64.zip   (Apple Silicon)
+#   https://github.com/GhyanKhoenhe/hatchr-app/releases/latest/download/Hatchr-mac-x64.zip     (Intel)
 # The Mac app is built on Linux: GitHub's Mac machines were not available to this account (jobs were cancelled
 # with "not acquired by a runner"). A dmg and a universal app need a Mac, so it is one zipped app per processor,
 # given the same ad-hoc signature electron-builder gives on a Mac, with rcodesign (pinned, checksum checked).
-#   https://github.com/hatchrdev/hatchr-app/releases/latest/download/Hatchr-linux.AppImage
-#   https://github.com/hatchrdev/hatchr-app/releases/latest/download/Hatchr-linux.deb
+#   https://github.com/GhyanKhoenhe/hatchr-app/releases/latest/download/Hatchr-linux.AppImage
+#   https://github.com/GhyanKhoenhe/hatchr-app/releases/latest/download/Hatchr-linux.deb
 name: Build desktop apps
 on:
   pull_request:
